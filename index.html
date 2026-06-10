@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>日本語ハングマン</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .kbd { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; font-weight: bold; cursor: pointer; user-select: none; }
+  .kbd:focus { outline: 2px solid #3b82f6; outline-offset: -2px; }
+  .kbd.used { background-color: #cbd5e1 !important; color: #94a3b8; cursor: not-allowed; }
+  .kbd.correct { background-color: #10b981 !important; color: #fff; }
+  .kbd.wrong { background-color: #ef4444 !important; color: #fff; }
+  .letter-slot { width: 36px; height: 44px; border-bottom: 3px solid #475569; display: inline-flex; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; margin: 0 3px; }
+</style>
+</head>
+<body class="bg-amber-50 min-h-screen text-slate-800">
+<div class="max-w-4xl mx-auto p-4">
+  <h1 class="text-2xl font-bold mb-2">日本語ハングマン</h1>
+  <p class="text-sm text-slate-600 mb-4">ひらがなのお題を1文字ずつ推測。誤答6回で絞首台完成・敗北。ヒント3回まで利用可。</p>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+    <div class="bg-white p-4 rounded shadow flex flex-col items-center">
+      <svg id="gallows" width="200" height="220" viewBox="0 0 200 220" aria-label="絞首台">
+        <g id="base" stroke="#475569" stroke-width="4" fill="none" stroke-linecap="round"></g>
+      </svg>
+      <div class="text-sm mt-2">誤答: <span id="wrongCount" class="font-bold">0</span> / 6</div>
+    </div>
+    <div class="bg-white p-4 rounded shadow">
+      <div class="text-sm text-slate-500">カテゴリ:</div>
+      <div id="categoryDisplay" class="text-lg font-bold mb-2">--</div>
+      <div class="text-sm text-slate-500">文字数:</div>
+      <div id="lengthDisplay" class="text-lg font-bold mb-2">--</div>
+      <div class="text-sm text-slate-500 mt-2">連勝: <span id="streak" class="font-bold text-emerald-600">0</span> ／ ベスト連勝: <span id="bestStreak" class="font-bold">0</span></div>
+      <div class="flex flex-wrap gap-2 mt-3">
+        <button id="newGame" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded focus:ring-2 focus:ring-blue-400" aria-label="新規お題">新規お題</button>
+        <button id="hintBtn" class="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded focus:ring-2 focus:ring-amber-400" aria-label="ヒント">ヒント (<span id="hintCount">3</span>)</button>
+        <button id="giveupBtn" class="bg-slate-500 hover:bg-slate-600 text-white px-3 py-1 rounded focus:ring-2 focus:ring-slate-400" aria-label="降参">降参</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="wordDisplay" class="bg-white p-4 rounded shadow mb-4 text-center min-h-[60px]"></div>
+
+  <div class="bg-white p-3 rounded shadow mb-4">
+    <h2 class="font-bold text-sm mb-2">推測 (50音表)</h2>
+    <div id="keyboard" class="flex flex-wrap gap-1 justify-center"></div>
+  </div>
+
+  <div id="status" class="text-base font-bold min-h-[1.5rem]" aria-live="polite"></div>
+</div>
+
+<script>
+const STORAGE_KEY = 'hangman-jp-v1';
+// 150語: 果物30/動物30/職業30/食べ物30/国名30
+const WORDS = {
+  '果物': ['りんご','みかん','ぶどう','いちご','ばなな','ももも','なし','かき','すいか','めろん','れもん','らいち','ぱぱいや','まんごう','びわ','きうい','さくらんぼ','ぐれーぷ','ぷるーん','あけび','ぼいせん','くらんべりー','どらごんふるーつ','まんごすちん','ふぃじょあ','ぐあば','じゃぼちかば','ばいおれっと','ぱっしょん','すたーふるーつ'],
+  '動物': ['ねこ','いぬ','うさぎ','きつね','たぬき','くま','らいおん','とら','ぞう','きりん','うま','うし','ぶた','ひつじ','やぎ','さる','りす','はりねずみ','こあら','かんがるー','ぱんだ','こうもり','いるか','くじら','あざらし','ぺんぎん','わし','たか','ふくろう','つばめ'],
+  '職業': ['いしゃ','かんごし','きょうし','けいさつ','しょうぼう','うんてんしゅ','こっく','ぱいろっと','せんしゅ','がか','おんがくか','はいゆう','かしゅ','さっか','きしゃ','あなうんさー','でんしゃうんてん','ぱてぃしえ','びようし','とこやさん','うらないし','つうやくしゃ','せいじか','がくしゃ','けんちくか','でざいなー','ぷろぐらま','えんじにあ','せんむ','しゃちょう'],
+  '食べ物': ['すし','てんぷら','らーめん','うどん','そば','かれー','はんばーぐ','おにぎり','おむれつ','たまごやき','やきとり','とんかつ','すきやき','しゃぶしゃぶ','ぎょうざ','ちゃーはん','おこのみやき','たこやき','やきそば','なべもの','みそしる','つけもの','まぐろ','さしみ','すーぷ','ぴざ','ぱすた','さらだ','ふらいどぽてと','ちょこれーと'],
+  '国名': ['にほん','あめりか','ふらんす','どいつ','いたりあ','すぺいん','いぎりす','かなだ','おーすとらりあ','ちゅうごく','かんこく','たい','べとなむ','いんど','ろしあ','ぶらじる','めきしこ','あるぜんちん','えじぷと','とるこ','ぎりしゃ','ぽーらんど','すいす','のるうぇー','すうぇーでん','ふぃんらんど','おらんだ','べるぎー','ぽるとがる','あいるらんど']
+};
+
+// 50音表 (一般的に推測対象とするひらがな + 濁音半濁音/拗音はそのまま含む文字も対応)
+const KANA_ROWS = [
+  ['あ','い','う','え','お'],
+  ['か','き','く','け','こ'],
+  ['さ','し','す','せ','そ'],
+  ['た','ち','つ','て','と'],
+  ['な','に','ぬ','ね','の'],
+  ['は','ひ','ふ','へ','ほ'],
+  ['ま','み','む','め','も'],
+  ['や','ゆ','よ'],
+  ['ら','り','る','れ','ろ'],
+  ['わ','を','ん'],
+  ['が','ぎ','ぐ','げ','ご'],
+  ['ざ','じ','ず','ぜ','ぞ'],
+  ['だ','ぢ','づ','で','ど'],
+  ['ば','び','ぶ','べ','ぼ'],
+  ['ぱ','ぴ','ぷ','ぺ','ぽ'],
+  ['ゃ','ゅ','ょ','っ','ー']
+];
+
+let answer = '';
+let category = '';
+let guessed = new Set();
+let wrong = 0;
+let hintsLeft = 3;
+let gameOver = false;
+let won = false;
+
+function loadData() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || { streak: 0, best: 0 }; } catch { return { streak: 0, best: 0 }; } }
+function saveData(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
+
+function newGame() {
+  const cats = Object.keys(WORDS);
+  category = cats[Math.floor(Math.random() * cats.length)];
+  const pool = WORDS[category];
+  answer = pool[Math.floor(Math.random() * pool.length)];
+  guessed = new Set();
+  wrong = 0;
+  hintsLeft = 3;
+  gameOver = false;
+  won = false;
+  document.getElementById('categoryDisplay').textContent = category;
+  document.getElementById('lengthDisplay').textContent = answer.length + ' 文字';
+  document.getElementById('hintCount').textContent = hintsLeft;
+  document.getElementById('wrongCount').textContent = '0';
+  document.getElementById('status').textContent = '';
+  render();
+}
+
+function guess(ch) {
+  if (gameOver || guessed.has(ch)) return;
+  guessed.add(ch);
+  if (answer.includes(ch)) {
+    if ([...answer].every(c => guessed.has(c))) winGame();
+  } else {
+    wrong++;
+    document.getElementById('wrongCount').textContent = wrong;
+    if (wrong >= 6) loseGame();
+  }
+  render();
+}
+
+function winGame() {
+  gameOver = true;
+  won = true;
+  const data = loadData();
+  data.streak++;
+  if (data.streak > data.best) data.best = data.streak;
+  saveData(data);
+  document.getElementById('status').innerHTML = `<span class="text-emerald-600">🎉 正解！ 「${answer}」（${category}）</span>`;
+}
+function loseGame() {
+  gameOver = true;
+  won = false;
+  const data = loadData();
+  data.streak = 0;
+  saveData(data);
+  document.getElementById('status').innerHTML = `<span class="text-red-600">💀 敗北… 正解は「${answer}」（${category}）</span>`;
+}
+
+function useHint() {
+  if (gameOver) return;
+  if (hintsLeft <= 0) { document.getElementById('status').textContent = 'ヒント残り0です'; return; }
+  // 未開示の正解文字を1つ開示
+  const unrevealed = [...answer].filter(c => !guessed.has(c));
+  if (unrevealed.length === 0) return;
+  const ch = unrevealed[Math.floor(Math.random() * unrevealed.length)];
+  guessed.add(ch);
+  hintsLeft--;
+  document.getElementById('hintCount').textContent = hintsLeft;
+  if ([...answer].every(c => guessed.has(c))) winGame();
+  render();
+}
+
+function giveup() {
+  if (gameOver) return;
+  if (!confirm('降参しますか？（連勝は0に戻ります）')) return;
+  loseGame();
+  render();
+}
+
+function drawGallows() {
+  // wrong=0..6 で段階描画。0=台のみ、1=柱、2=梁、3=ロープ、4=頭、5=胴、6=手足
+  const parts = [
+    // 0: 基台
+    '<line x1="20" y1="210" x2="180" y2="210" />',
+    // 1: 柱
+    '<line x1="50" y1="210" x2="50" y2="20" />',
+    // 2: 梁
+    '<line x1="50" y1="20" x2="140" y2="20" /><line x1="50" y1="40" x2="80" y2="20" />',
+    // 3: ロープ
+    '<line x1="140" y1="20" x2="140" y2="50" />',
+    // 4: 頭
+    '<circle cx="140" cy="65" r="15" />',
+    // 5: 胴
+    '<line x1="140" y1="80" x2="140" y2="140" />',
+    // 6: 手足
+    '<line x1="140" y1="100" x2="120" y2="120" /><line x1="140" y1="100" x2="160" y2="120" /><line x1="140" y1="140" x2="120" y2="170" /><line x1="140" y1="140" x2="160" y2="170" />'
+  ];
+  let svg = '';
+  for (let i = 0; i <= wrong; i++) svg += parts[i] || '';
+  document.querySelector('#gallows g').innerHTML = svg;
+}
+
+function render() {
+  drawGallows();
+  // お題表示
+  const wd = document.getElementById('wordDisplay');
+  let html = '<div>';
+  for (const ch of answer) {
+    const shown = guessed.has(ch) || gameOver;
+    html += `<span class="letter-slot">${shown ? ch : ''}</span>`;
+  }
+  html += '</div>';
+  wd.innerHTML = html;
+  // キーボード
+  const kb = document.getElementById('keyboard');
+  let kbHtml = '';
+  for (const row of KANA_ROWS) {
+    kbHtml += '<div class="flex gap-1 mb-1">';
+    for (const ch of row) {
+      let cls = 'kbd bg-amber-200 hover:bg-amber-300 text-slate-800 rounded';
+      if (guessed.has(ch)) {
+        cls = 'kbd ' + (answer.includes(ch) ? 'correct' : 'wrong') + ' used rounded';
+      }
+      kbHtml += `<button class="${cls}" data-ch="${ch}" aria-label="${ch}" tabindex="0" ${guessed.has(ch) || gameOver ? 'disabled' : ''}>${ch}</button>`;
+    }
+    kbHtml += '</div>';
+  }
+  kb.innerHTML = kbHtml;
+  kb.querySelectorAll('.kbd').forEach(b => {
+    b.addEventListener('click', () => guess(b.dataset.ch));
+    b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); guess(b.dataset.ch); } });
+  });
+  // 連勝表示
+  const data = loadData();
+  document.getElementById('streak').textContent = data.streak;
+  document.getElementById('bestStreak').textContent = data.best;
+}
+
+document.getElementById('newGame').addEventListener('click', newGame);
+document.getElementById('hintBtn').addEventListener('click', useHint);
+document.getElementById('giveupBtn').addEventListener('click', giveup);
+
+newGame();
+</script>
+</body>
+</html>
